@@ -564,6 +564,9 @@
     -webkit-user-select: none;
     z-index: 100;
     padding: 0;
+    /* Action-Knopf 2,5-fach vergroessert, unten-links verankert. */
+    transform: scale(2.5);
+    transform-origin: bottom left;
     transition: transform 0.05s ease-out;
   }
 
@@ -1541,7 +1544,7 @@
 <div id="select-screen" style="display:none;">
   <h1 class="title">Riv &amp; Luby</h1>
   <div class="subtitle">— Zwei Heldinnen, ein Königreich —</div>
-  <div class="subtitle">~ v3.53 — Testversion ~</div>
+  <div class="subtitle">~ v3.54 — Testversion ~</div>
   <div class="account-greeting-row">
     <span id="account-greeting"></span>
     <button class="account-switch-btn" onclick="backToAccounts()">↩ Profil wechseln</button>
@@ -1629,7 +1632,7 @@
     <div id="hud-name">—</div>
     <div id="hud-room">—</div>
     <div class="hud-right">
-      <span class="version-tag">v3.53</span>
+      <span class="version-tag">v3.54</span>
       <button class="joy-toggle" id="joy-toggle" onclick="toggleJoystick()">🕹 Steuerung</button>
       <button class="back-btn" onclick="location.reload()">Zurück</button>
     </div>
@@ -3166,7 +3169,10 @@ window.addEventListener('keydown', e => {
   keys[e.key.toLowerCase()] = true;
   if (e.key === ' ' || e.code === 'Space') {
     e.preventDefault();
+    const modalBefore = dialogActive || shopActive || isSpellSelectOpen() || isGemChoiceOpen();
     doAction();
+    const modalAfter = dialogActive || shopActive || isSpellSelectOpen() || isGemChoiceOpen();
+    if (modalBefore || modalAfter) return;   // A diente nur dem Dialog — kein Aufladen
     if (player.char === 'loewe') {
       spaceIsHolding = true;
       player.charging = true;
@@ -3665,14 +3671,7 @@ function openShop() {
 function closeShop() {
   shopActive = false;
   document.getElementById('shop-modal').classList.remove('show');
-  // Spieler nach Süden vom NPC wegschubsen, damit Modal nicht sofort wieder öffnet.
-  cooldownNPC = lastNPC ? { col: lastNPC.col, row: lastNPC.row } : null;
-  if (lastNPC) {
-    const targetY = (lastNPC.row + 2) * TILE;
-    if (!isBlocked(player.x, targetY)) {
-      player.y = targetY;
-    }
-  }
+  // Kein Wegschubsen/Cooldown mehr nötig: NPCs öffnen sich nur noch per A-Knopf.
 }
 
 function renderShop() {
@@ -3715,8 +3714,9 @@ function buyItem(id) {
 }
 
 // NPC-Interaktion: einheitliches System für N (Händler), L (Heiler), Y (Bürgermeister), C (Bürger)
-let lastNPC = null;            // {col, row, type}
-let cooldownNPC = null;        // {col, row} — solange Spieler in der Nähe ist, kein Re-Trigger
+let lastNPC = null;            // {col, row, type} — zuletzt angesprochener NPC
+let nearbyNPC = null;          // {col, row, type} — NPC direkt neben dem Spieler (per A ansprechbar)
+let cooldownNPC = null;        // (veraltet, bleibt für Kompatibilität)
 let dialogActive = false;      // Bürgermeister/Bürger-Dialog läuft
 let dialogPage = 0;            // Bei Multi-Page-Dialog (Bürgermeister)
 let dialogPages = [];          // Aktueller Dialog-Inhalt
@@ -3731,6 +3731,9 @@ let citizenLines = [
   '"Pssst! Hinter dem Dorf liegt das alte Verlies. Niemand kehrt dorthin zurück."',
 ];
 
+// Sucht jedes Frame, ob ein NPC direkt neben dem Spieler steht, und merkt ihn in
+// nearbyNPC. WICHTIG: löst NICHT mehr automatisch aus — Ansprechen nur per A-Knopf
+// (siehe tryTalkToNPC, aufgerufen aus doAction).
 function checkNPCInteraction() {
   if (shopActive || dialogActive) return;
   // Im Dorf alle NPCs ansprechbar; in anderen Räumen nur Eule (E)
@@ -3752,18 +3755,52 @@ function checkNPCInteraction() {
       break;
     }
   }
-  if (!foundNPC) {
-    lastNPC = null;
-    cooldownNPC = null;
-    return;
+  nearbyNPC = foundNPC ? { ...foundNPC, type: foundType } : null;
+}
+
+// Wird vom A-Knopf (doAction) aufgerufen: spricht den NPC an, neben dem man steht.
+function tryTalkToNPC() {
+  if (!nearbyNPC) return false;
+  lastNPC = nearbyNPC;
+  triggerNPC(nearbyNPC.type, nearbyNPC);
+  return true;
+}
+
+// ─── Monster-Steckbriefe (für die Erklärung beim ersten Kontakt) ───
+const MONSTER_INFO = {
+  wolf:     { name: 'Wolf',           emoji: '🐺', strength: 'Schnell und greift gern im Rudel an.',            weakness: 'Wenige Treffer reichen — bleib in Bewegung!' },
+  crow:     { name: 'Krähe',          emoji: '🐦‍⬛', strength: 'Fliegt und stürzt sich blitzschnell herab.',     weakness: 'Sehr wenig Lebenskraft — ein Treffer genügt oft.' },
+  bat:      { name: 'Fledermaus',     emoji: '🦇', strength: 'Fliegt im Zickzack und ist schwer zu treffen.',  weakness: 'Empfindlich — triff sie, sobald sie nah kommt.' },
+  slime:    { name: 'Schleim',        emoji: '🟢', strength: 'Langsam, aber zäh.',                              weakness: 'Greif ihn aus der Ferne an.' },
+  mage:     { name: 'Schattenmagier', emoji: '🟣', strength: 'Ruft Verstärkung und schießt aus der Ferne.',    weakness: 'Schalte ihn ZUERST aus, bevor er andere ruft!' },
+  rockling: { name: 'Felswicht',      emoji: '🪨', strength: 'Wirft Steine von den Bergen herab.',             weakness: 'Weich den Steinen aus und schlag schnell zu.' },
+  dragon:   { name: 'Drache',         emoji: '🐉', strength: 'Riesig! Speit Feuerbälle, die abprallen.',       weakness: 'Nutze Wasser als Schutz und triff zwischen den Feuerstößen.' },
+  kraken:   { name: 'Krake',          emoji: '🦑', strength: 'Schlägt mit vielen Tentakeln zugleich.',         weakness: 'Halte Abstand und triff den Kopf.' },
+  golem:    { name: 'Steingolem',     emoji: '🗿', strength: 'Riesige Lebenskraft, wirft Felsbrocken.',        weakness: 'Weich den Brocken aus und bleib hartnäckig.' },
+};
+
+// Pausiert das Spiel beim ERSTEN Kontakt mit einer neuen Monster-Art und zeigt
+// einen Steckbrief (Name, Stärke, Schwäche). Pro Art nur einmal (gemerkt im Profil).
+function checkMonsterIntro() {
+  if (dialogActive || shopActive) return;
+  const px = player.x + player.size / 2, py = player.y + player.size / 2;
+  const rangeSq = (7 * TILE) * (7 * TILE);
+  for (const e of enemies) {
+    const info = MONSTER_INFO[e.type];
+    if (!info) continue;
+    if (hasSeen('mon_' + e.type)) continue;
+    const ex = e.x + e.size / 2, ey = e.y + e.size / 2;
+    const d = (ex - px) * (ex - px) + (ey - py) * (ey - py);
+    if (d <= rangeSq) {
+      markSeen('mon_' + e.type);
+      openDialog(info.emoji + ' Neues Monster: ' + info.name, [
+        '<b>' + info.name + '</b><br><br>' +
+        '💪 <b>Stärke:</b> ' + info.strength + '<br><br>' +
+        '🎯 <b>Schwäche:</b> ' + info.weakness
+      ]);
+      return;   // nur ein Popup pro Frame
+    }
   }
-  if (cooldownNPC &&
-      cooldownNPC.col === foundNPC.col &&
-      cooldownNPC.row === foundNPC.row) {
-    return;
-  }
-  lastNPC = { ...foundNPC, type: foundType };
-  triggerNPC(foundType, foundNPC);
 }
 
 function triggerNPC(type, pos) {
@@ -3800,8 +3837,15 @@ function triggerNPC(type, pos) {
         `"Und vergiss nicht: eine alte Sage besagt, dass ein <b>${animalKind}</b> bald an deiner Seite erscheinen wird — treu wie der Wind, mutig wie das Meer."`,
         '"Geh in Frieden, Heldin. Wir sind in deiner Schuld."'
       ]);
+    } else if (hasSeen('mayor_quest')) {
+      // Quest schon erzählt, Drache noch nicht besiegt — nur kurzer Wartetext.
+      // (Verhindert das nervige 9-Seiten-Durchklicken bei jedem Anstoßen.)
+      openDialog('Bürgermeister Eichhart', [
+        `"Komm wieder, wenn du den <b>Drachen besiegt</b> hast, ${charName}. Auf dich ruht unsere Hoffnung."`
+      ]);
     } else {
-      // Drache noch nicht besiegt — klare Aufgabe
+      // ERSTER Kontakt — die ganze Quest erzählen (danach gemerkt).
+      markSeen('mayor_quest');
       openDialog('Bürgermeister Eichhart', [
         `"Willkommen, ${charName}. Du bist jung, doch dein Mut ist groß."`,
         '"Vor vielen Jahren lebten die Tiere dieses Tals in Frieden. Die Quellen waren klar, die Wälder voller Lieder."',
@@ -3889,21 +3933,12 @@ function closeDialog() {
   dialogActive = false;
   dialogImageFn = null;
   document.getElementById('dialog-modal').classList.remove('show');
-  // Cooldown setzen + Push-Effekt nach unten (wie bei Shop)
-  cooldownNPC = lastNPC ? { col: lastNPC.col, row: lastNPC.row } : null;
-  if (lastNPC) {
-    const targetY = (lastNPC.row + 2) * TILE;
-    if (!isBlocked(player.x, targetY)) {
-      player.y = targetY;
-    }
-    // Wenn die Eule fertig gesprochen hat: sie "fliegt weg" (Tile wird zu Boden)
-    if (lastNPC.type === 'E' && introSeen) {
-      setTile(lastNPC.col, lastNPC.row, defaultFloorTile());
-      // Kurzer poetischer Hint
-      showHint('🦉 Athene erhebt sich und gleitet lautlos zwischen die Bäume...', 3500);
-      // Speichern, damit beim nächsten Spielstart die Eule nicht wiederkommt
-      saveGame();
-    }
+  // Wenn die Eule fertig gesprochen hat: sie "fliegt weg" (Tile wird zu Boden).
+  if (lastNPC && lastNPC.type === 'E' && introSeen) {
+    setTile(lastNPC.col, lastNPC.row, defaultFloorTile());
+    showHint('🦉 Athene erhebt sich und gleitet lautlos zwischen die Bäume...', 3500);
+    saveGame();
+    lastNPC = null;   // verhindert versehentliche Wiederholung beim nächsten Popup
   }
 }
 
@@ -6788,6 +6823,30 @@ function throwBanana(originX, originY, dirX, dirY, damage) {
   });
 }
 
+// ─── Auto-Aiming: nächstgelegener Gegner in Reichweite → normierte Richtung.
+//     Gibt null zurück, wenn kein Gegner in Reichweite ist (dann zielt der Held
+//     wie bisher in Blickrichtung). ───
+function aimDirToNearestEnemy(ox, oy, range) {
+  let best = null, bestD = range * range;
+  for (const e of enemies) {
+    if (e.frozen > 0 && false) continue; // (gefrorene Gegner sind weiterhin Ziele)
+    const ecx = e.x + e.size / 2;
+    const ecy = e.y + e.size / 2;
+    const d = (ecx - ox) * (ecx - ox) + (ecy - oy) * (ecy - oy);
+    if (d < bestD) { bestD = d; best = { ex: ecx, ey: ecy }; }
+  }
+  if (!best) return null;
+  const dx = best.ex - ox, dy = best.ey - oy;
+  const len = Math.hypot(dx, dy) || 1;
+  return { dx: dx / len, dy: dy / len };
+}
+
+// Setzt player.facing passend zur Zielrichtung (für die Sprite-Ausrichtung).
+function faceTowards(dx, dy) {
+  if (Math.abs(dx) > Math.abs(dy)) player.facing = dx > 0 ? 'right' : 'left';
+  else player.facing = dy > 0 ? 'down' : 'up';
+}
+
 function playerThrowBanana() {
   if (player.bananaCooldown > 0) return;
   player.bananaCooldown = 24;   // 0.4 Sek bei 60 FPS
@@ -6796,7 +6855,11 @@ function playerThrowBanana() {
   if (player.facing === 'down')  dy = 1;
   if (player.facing === 'left')  dx = -1;
   if (player.facing === 'right') dx = 1;
-  throwBanana(player.x + player.size / 2, player.y + player.size / 2, dx, dy, playerDamage());
+  // Auto-Aiming auf den nächsten Gegner in Wurfreichweite.
+  const ox = player.x + player.size / 2, oy = player.y + player.size / 2;
+  const aim = aimDirToNearestEnemy(ox, oy, (5 + upgrades.rangeBonus) * TILE);
+  if (aim) { dx = aim.dx; dy = aim.dy; faceTowards(dx, dy); }
+  throwBanana(ox, oy, dx, dy, playerDamage());
 }
 
 function updateBananas() {
@@ -6898,7 +6961,10 @@ function playerShootArrow() {
   if (player.facing === 'down')  dy = 1;
   if (player.facing === 'left')  dx = -1;
   if (player.facing === 'right') dx = 1;
-  shootArrow(player.x + player.size / 2, player.y + player.size / 2, dx, dy, playerDamage());
+  const ox = player.x + player.size / 2, oy = player.y + player.size / 2;
+  const aim = aimDirToNearestEnemy(ox, oy, (5 + upgrades.rangeBonus) * TILE);
+  if (aim) { dx = aim.dx; dy = aim.dy; faceTowards(dx, dy); }
+  shootArrow(ox, oy, dx, dy, playerDamage());
 }
 
 function updateArrows() {
@@ -8529,6 +8595,19 @@ function tryUseSaveStone() {
   }
   const ok = saveGame(true);
   const acc = getCurrentAccount();
+  // Beim ALLERERSTEN Speicherstein einmal erklären, wie das Speichern funktioniert.
+  if (!hasSeen('savestone')) {
+    markSeen('savestone');
+    openDialog('💾 Speicherstein', [
+      'Du stehst an einem <b>Speicherstein</b>! ✨<br><br>' +
+      'Immer wenn du mit dem <b>A-Knopf</b> an so einem Stein stehst, wird dein ' +
+      'Fortschritt <b>gespeichert</b>.<br><br>' +
+      'Das ist der <b>einzige</b> Ort zum Speichern — merke dir, wo die Steine stehen!' +
+      (ok ? '<br><br>✅ Dein Spiel wurde gerade gespeichert' + (acc ? ' für <b>' + acc.name + '</b>' : '') + '.'
+          : '<br><br>⚠️ Das Speichern hat diesmal leider nicht geklappt.')
+    ]);
+    return true;
+  }
   if (ok) showHint(`💾 Fortschritt gespeichert${acc ? ' für ' + acc.name : ''}!`, 2500);
   else showHint('⚠️ Speichern fehlgeschlagen.', 2500);
   return true;
@@ -8537,8 +8616,16 @@ function tryUseSaveStone() {
 function doAction() {
   if (gameOver) return;
 
+  // ─── Läuft ein Dialog? Dann blättert A weiter bzw. schließt ihn. ───
+  if (dialogActive) { nextDialog(); return; }
+  // ─── Andere Modals offen? A macht nichts (Auswahl erfolgt per Klick). ───
+  if (shopActive || isSpellSelectOpen() || isGemChoiceOpen()) return;
+
   // ─── Speicherstein: vor einem Speicherstein speichert A den Fortschritt ───
   if (tryUseSaveStone()) return;
+
+  // ─── NPC ansprechen — nur per A-Knopf (kein Auto-Trigger mehr) ───
+  if (tryTalkToNPC()) return;
 
   // ─── Kristall-Zauberstab (erst am Kristall-Schrein erhalten): wirkt den
   //     eingestellten Zauber, sobald aufgeladen. Lädt er noch oder hat der
@@ -8847,7 +8934,12 @@ let spellSelectTimer = null;
 function pressAction(e) {
   e.preventDefault();
   actionBtn.classList.add('pressed');
+  // War vor/nach doAction ein Modal offen (Dialog/Shop/Auswahl)? Dann diente A nur
+  // dem Weiterblättern bzw. Öffnen — kein Aufladen/Spell-Timer starten.
+  const modalBefore = dialogActive || shopActive || isSpellSelectOpen() || isGemChoiceOpen();
   doAction();
+  const modalAfter = dialogActive || shopActive || isSpellSelectOpen() || isGemChoiceOpen();
+  if (modalBefore || modalAfter) { actionBtn.classList.remove('pressed'); return; }
   // Bei Riv: ab jetzt läuft Powerhieb-Aufladezeit
   if (player.char === 'loewe') {
     actionIsHolding = true;
@@ -8931,11 +9023,34 @@ function setCurrentAccount(id) {
     if (id) localStorage.setItem(CURRENT_ACCOUNT_KEY, id);
     else localStorage.removeItem(CURRENT_ACCOUNT_KEY);
   } catch (e) {}
+  loadSeenFlags();   // "Schon gesehen"-Flags des Profils laden
 }
 
 function getCurrentAccount() {
   const list = loadAccounts();
   return list.find(a => a.id === currentAccountId) || null;
+}
+
+// ─── "Schon gesehen"-Flags (pro Profil) ───
+// Persistiert SOFORT & unabhängig vom Speicherstein. Genutzt für: Bürgermeister-
+// Quest (nur einmal voll erzählen), Monster-Erklärungen (mon_<typ>),
+// Speicherstein-Erklärung. Schlüssel pro Profil eindeutig.
+const SEEN_KEY_BASE = 'zelda-seen-v1';
+let seenFlags = {};
+function seenKey() {
+  return SEEN_KEY_BASE + '::' + (currentAccountId || 'default');
+}
+function loadSeenFlags() {
+  try {
+    const raw = localStorage.getItem(seenKey());
+    seenFlags = raw ? (JSON.parse(raw) || {}) : {};
+  } catch (e) { seenFlags = {}; }
+}
+function hasSeen(k) { return !!seenFlags[k]; }
+function markSeen(k) {
+  if (seenFlags[k]) return;
+  seenFlags[k] = true;
+  try { localStorage.setItem(seenKey(), JSON.stringify(seenFlags)); } catch (e) {}
 }
 
 // Speichern. WICHTIG: Autosave ist deaktiviert — gespeichert wird nur aktiv an
@@ -12605,6 +12720,7 @@ function gameLoop(ctx) {
       checkGoal();
       checkAltarVictory();
       if (wandVictoryTimer > 0) wandVictoryTimer--;
+      checkMonsterIntro();
       checkNPCInteraction();
       updateBossBar();
     }
@@ -12668,6 +12784,7 @@ function updateShieldHUD() {
     const savedAcc = localStorage.getItem(CURRENT_ACCOUNT_KEY);
     if (savedAcc && loadAccounts().some(a => a.id === savedAcc)) currentAccountId = savedAcc;
   } catch (e) {}
+  loadSeenFlags();   // "Schon gesehen"-Flags fürs aktive Profil laden
 
   // Respawn nach dem Tod: sicher im Dorf/Startraum weiter (Flag aus respawnAfterDeath)
   let safe = false;
